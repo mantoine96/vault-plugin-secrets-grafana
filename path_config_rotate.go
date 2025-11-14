@@ -74,18 +74,9 @@ func (b *grafanaBackend) pathConfigRotateWrite(ctx context.Context, req *logical
 
 	serviceAccountID := currentUser.ID
 
-	// Try to revoke the old token if we have the token ID stored
-	var revokedOldToken bool
-	if config.TokenID != 0 && config.ServiceAccountID == serviceAccountID {
-		err = grafanaClient.DeleteServiceAccountToken(config.ServiceAccountID, config.TokenID)
-		if err != nil {
-			b.Logger().Warn("failed to revoke old token during rotation", "error", err, "token_id", config.TokenID)
-			// Don't fail the rotation if we can't revoke the old token
-		} else {
-			revokedOldToken = true
-			b.Logger().Info("revoked old token during rotation", "token_id", config.TokenID)
-		}
-	}
+	// Store old token info for later revocation
+	oldTokenID := config.TokenID
+	oldServiceAccountID := config.ServiceAccountID
 
 	// Determine token name
 	tokenName := "vault-rotated-token"
@@ -93,7 +84,7 @@ func (b *grafanaBackend) pathConfigRotateWrite(ctx context.Context, req *logical
 		tokenName = val.(string)
 	}
 
-	// Create new token for the same service account
+	// Create new token for the same service account (using the OLD token)
 	newTokenInput := client.CreateServiceAccountTokenInput{
 		Name:             tokenName,
 		ServiceAccountID: serviceAccountID,
@@ -123,6 +114,25 @@ func (b *grafanaBackend) pathConfigRotateWrite(ctx context.Context, req *logical
 	// Reset client so next invocation picks up new token
 	b.reset()
 
+	// Now revoke the old token using a client with the NEW token
+	var revokedOldToken bool
+	if oldTokenID != 0 && oldServiceAccountID == serviceAccountID {
+		// Create a new client with the new token
+		newClient, err := client.New(config.URL, newToken.Key)
+		if err != nil {
+			b.Logger().Warn("failed to create client for token revocation", "error", err)
+		} else {
+			err = newClient.DeleteServiceAccountToken(oldServiceAccountID, oldTokenID)
+			if err != nil {
+				b.Logger().Warn("failed to revoke old token during rotation", "error", err, "token_id", oldTokenID)
+				// Don't fail the rotation if we can't revoke the old token
+			} else {
+				revokedOldToken = true
+				b.Logger().Info("revoked old token during rotation", "token_id", oldTokenID)
+			}
+		}
+	}
+
 	responseData := map[string]interface{}{
 		"service_account_id":    serviceAccountID,
 		"service_account_login": currentUser.Login,
@@ -132,7 +142,7 @@ func (b *grafanaBackend) pathConfigRotateWrite(ctx context.Context, req *logical
 
 	if revokedOldToken {
 		responseData["message"] = "Token rotated successfully. Old token was revoked."
-	} else if config.TokenID != 0 {
+	} else if oldTokenID != 0 {
 		responseData["message"] = "Token rotated successfully. Warning: Failed to revoke old token."
 	} else {
 		responseData["message"] = "Token rotated successfully. Note: Old token was not revoked (no token ID stored from previous rotation)."

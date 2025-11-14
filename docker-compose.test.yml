@@ -39,7 +39,7 @@ services:
       retries: 10
 
   plugin-builder:
-    image: golang:1.23
+    image: golang:1.24
     container_name: plugin-builder
     working_dir: /build
     command: >
