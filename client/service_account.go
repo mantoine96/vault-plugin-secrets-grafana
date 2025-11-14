@@ -104,3 +104,13 @@ func (g *Grafana) GetCurrentUser() (CurrentUser, error) {
 
 	return result, nil
 }
+
+// DeleteServiceAccountToken deletes a specific token for a service account
+func (g *Grafana) DeleteServiceAccountToken(serviceAccountID, tokenID int64) error {
+	err := g.do(http.MethodDelete, fmt.Sprintf("/api/serviceaccounts/%d/tokens/%d", serviceAccountID, tokenID), nil, nil, nil)
+	if err != nil {
+		return fmt.Errorf("error deleting service account token: %w", err)
+	}
+
+	return nil
+}

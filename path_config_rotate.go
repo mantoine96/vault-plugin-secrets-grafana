@@ -26,7 +26,7 @@ func pathConfigRotate(b *grafanaBackend) *framework.Path {
 			},
 		},
 		HelpSynopsis:    `Rotate the Grafana service account token.`,
-		HelpDescription: `This will rotate the service account token used to access Grafana from this plugin. A new token is created for the same service account. Only works for standalone Grafana instances (type=grafana). Note: The old token will remain valid and should be manually revoked.`,
+		HelpDescription: `This will rotate the service account token used to access Grafana from this plugin. A new token is created for the same service account, and the old token is automatically revoked (on subsequent rotations after the first). Only works for standalone Grafana instances (type=grafana).`,
 	}
 }
 
@@ -74,6 +74,19 @@ func (b *grafanaBackend) pathConfigRotateWrite(ctx context.Context, req *logical
 
 	serviceAccountID := currentUser.ID
 
+	// Try to revoke the old token if we have the token ID stored
+	var revokedOldToken bool
+	if config.TokenID != 0 && config.ServiceAccountID == serviceAccountID {
+		err = grafanaClient.DeleteServiceAccountToken(config.ServiceAccountID, config.TokenID)
+		if err != nil {
+			b.Logger().Warn("failed to revoke old token during rotation", "error", err, "token_id", config.TokenID)
+			// Don't fail the rotation if we can't revoke the old token
+		} else {
+			revokedOldToken = true
+			b.Logger().Info("revoked old token during rotation", "token_id", config.TokenID)
+		}
+	}
+
 	// Determine token name
 	tokenName := "vault-rotated-token"
 	if val, ok := data.GetOk("token_name"); ok {
@@ -91,8 +104,10 @@ func (b *grafanaBackend) pathConfigRotateWrite(ctx context.Context, req *logical
 		return logical.ErrorResponse("error creating new service account token: %s", err.Error()), err
 	}
 
-	// Update configuration with new token
+	// Update configuration with new token and metadata
 	config.Token = newToken.Key
+	config.ServiceAccountID = serviceAccountID
+	config.TokenID = newToken.ID
 
 	// Save updated configuration
 	entry, err := logical.StorageEntryJSON(configStoragePath, config)
@@ -108,12 +123,22 @@ func (b *grafanaBackend) pathConfigRotateWrite(ctx context.Context, req *logical
 	// Reset client so next invocation picks up new token
 	b.reset()
 
+	responseData := map[string]interface{}{
+		"service_account_id":    serviceAccountID,
+		"service_account_login": currentUser.Login,
+		"new_token_name":        newToken.Name,
+		"new_token_id":          newToken.ID,
+	}
+
+	if revokedOldToken {
+		responseData["message"] = "Token rotated successfully. Old token was revoked."
+	} else if config.TokenID != 0 {
+		responseData["message"] = "Token rotated successfully. Warning: Failed to revoke old token."
+	} else {
+		responseData["message"] = "Token rotated successfully. Note: Old token was not revoked (no token ID stored from previous rotation)."
+	}
+
 	return &logical.Response{
-		Data: map[string]interface{}{
-			"service_account_id":    serviceAccountID,
-			"service_account_login": currentUser.Login,
-			"new_token_name":        newToken.Name,
-			"message":               "Token rotated successfully. Note: The old token remains valid and should be manually revoked if needed.",
-		},
+		Data: responseData,
 	}, nil
 }

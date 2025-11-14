@@ -18,9 +18,11 @@ const (
 )
 
 type grafanaConfig struct {
-	Type  string `json:"type"`
-	Token string `json:"token"`
-	URL   string `json:"url,omitempty"`
+	Type             string `json:"type"`
+	Token            string `json:"token"`
+	URL              string `json:"url,omitempty"`
+	ServiceAccountID int64  `json:"service_account_id,omitempty"`
+	TokenID          int64  `json:"token_id,omitempty"`
 }
 
 func (c *grafanaConfig) validate() error {
