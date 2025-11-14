@@ -82,3 +82,25 @@ func (g *Grafana) CreateServiceAccountToken(input CreateServiceAccountTokenInput
 
 	return result, nil
 }
+
+// CurrentUser represents the authenticated user or service account
+type CurrentUser struct {
+	ID             int64  `json:"id"`
+	Login          string `json:"login"`
+	Email          string `json:"email"`
+	Name           string `json:"name"`
+	IsGrafanaAdmin bool   `json:"isGrafanaAdmin"`
+	IsServiceAccount bool `json:"isServiceAccount,omitempty"`
+}
+
+// GetCurrentUser returns information about the currently authenticated user or service account
+func (g *Grafana) GetCurrentUser() (CurrentUser, error) {
+	result := CurrentUser{}
+
+	err := g.do(http.MethodGet, "/api/user", nil, nil, &result)
+	if err != nil {
+		return result, fmt.Errorf("error getting current user: %w", err)
+	}
+
+	return result, nil
+}

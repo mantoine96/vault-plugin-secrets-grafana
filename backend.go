@@ -42,6 +42,7 @@ func backend(version string) *grafanaBackend {
 			pathRole(&b),
 			[]*framework.Path{
 				pathConfig(&b),
+				pathConfigRotate(&b),
 				pathCredentials(&b),
 			},
 		),
